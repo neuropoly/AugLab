@@ -15,7 +15,7 @@ from pathlib import Path
 import smauglab
 
 # Requires the optional `nnunetv2` extra; skipped rather than failed when absent.
-OPTIONAL_PREFIXES = ("smauglab.trainers", "smauglab.add_trainer")
+OPTIONAL_PREFIXES = ("smauglab.trainers", "smauglab.add_trainer", "smauglab.xtiny.nnunet")
 
 
 def module_names() -> list[str]:

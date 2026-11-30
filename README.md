@@ -35,6 +35,7 @@ This repository contains:
 - A nnUNet [trainer](https://github.com/neuropoly/SmaugLab/blob/bed6c1b5cf8ec3dbe6165daca507bf431cad65e5/smauglab/trainers/nnUNetTrainerDAExt.py) with extensive data augmentations
 - A basic Monai segmentation [script](https://github.com/neuropoly/SmaugLab/blob/bed6c1b5cf8ec3dbe6165daca507bf431cad65e5/scripts/train_monai.py) incorporating data augmentations
 - A [script](https://github.com/neuropoly/SmaugLab/blob/bed6c1b5cf8ec3dbe6165daca507bf431cad65e5/scripts/generate_augmentations.py) generating augmentations from input images and segmentations
+- `smauglab_xtiny`, which derives a narrower nnU-Net configuration for a dataset with XTinyU-Net (see [below](#narrow-the-network-first-xtinyu-net))
 
 ## How to install ?
 
@@ -114,6 +115,45 @@ SMAUGLAB_MIN_GRAD_SCALE=0.25 nnUNetv2_train 100 3d_fullres 0 -tr nnUNetTrainerDA
 A value at or below zero is rejected, since that is the collapse the floor exists to prevent, and a value
 below `1.0` warns: a floor deep in the denormals trains on all-zero gradients without ever reporting a
 non-finite step. Resets are written to the training log and counted in the epoch summary either way.
+
+### Narrow the network first: XTinyU-Net
+
+`smauglab_xtiny` implements XTinyU-Net ([Kimbowa et al., MICCAI 2026](https://arxiv.org/abs/2605.09639)). It
+narrows an nnU-Net configuration as far as the dataset allows, and it decides this at initialization without
+training a single candidate. It needs a dataset preprocessed for the base configuration:
+
+```bash
+smauglab_xtiny derive -d 804 -c 3d_fullres -p nnUNetPlans
+nnUNetv2_train 804 3d_fullres_xtiny10 0 -p nnUNetPlans -tr nnUNetTrainerDAExtGPU
+```
+
+`derive` runs three steps:
+
+1. **Candidates.** It writes `<configuration>_xtiny<c>` into the plans file. Every stage is capped at `c`
+   channels, with `c` running from the width of the last stage, halved, down to 1. A 2D plan at 512 gives the
+   paper's 10 candidates, and a 3D plan at 320 gives 9. Nothing else changes.
+2. **Sensitivity.** It builds each candidate through the trainer (`-tr`, default `nnUNetTrainer`), always from
+   the same seed (`--seed`, default 369). It then takes `||grad_x sum M(x)||_2` on each of the K training
+   cases (`--num_samples`, default all) and averages it over the cases. A 2D configuration sees the middle
+   slice of each case, and a 3D one sees the centre patch.
+3. **Collapse split.** It min-max normalizes the scores. With the candidates ordered widest first, it picks
+   the split `k` that maximizes the mean absolute step after it minus the mean absolute step up to it. The
+   answer is candidate `k`.
+
+The scores are written to `<out_dir>/<dataset>_<configuration>_xtiny_K<n>_seed<seed>.csv`.
+`smauglab_xtiny select <csv> -c <configuration>` re-runs step 3 on that file.
+
+Where the arXiv text (v2) and the authors' code disagree, this follows the code, since the code produced the
+published numbers. The score is the mean of the per-case norms, not their RMS. The split windows are means
+over `k = 1 .. N-4`, not sums over `k = 2 .. N-1`. The paper and its code are 2D only, so the centre patch for
+3D configurations is the one extension.
+
+Worth knowing before you use it:
+
+- It never returns the base network or the three narrowest candidates. For a 3D plan at 320, the possible
+  answers are `xtiny160` to `xtiny10`.
+- Each candidate is compiled, as in training, unless you set `nnUNet_compile=f`. On a 3D plan that is about
+  a minute per candidate on an A40, and it moves the score by about 1e-5 relative.
 
 ## Run Monai training with SmaugLab augmentations
 

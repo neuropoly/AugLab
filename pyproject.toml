@@ -114,6 +114,7 @@ dev = ["build", "coverage", "mypy", "pre-commit", "pytest", "pytest-cov", "ruff"
 [tool.poetry.scripts]
 smauglab = "smauglab.cli:main"
 smauglab_add_nnunettrainer = "smauglab.add_trainer:main"
+smauglab_xtiny = "smauglab.xtiny.cli:main"
 
 [build-system]
 requires = ["poetry-core>=1.0.0", "poetry-dynamic-versioning>=1.0.0,<2.0.0"]
