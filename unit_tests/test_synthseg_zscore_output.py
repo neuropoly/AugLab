@@ -6,7 +6,7 @@ in absolute units then acts on the synthetic samples at several times its streng
 the real ones; `RandomGaussianNoiseGPU`, whose std is drawn from `U(0, std)`, buries a
 `[0, 1]` image under noise in most of its firings. `zscore_output` rescales the synthesis
 per sample, and does nothing else: it draws no random numbers, so the same seed gives
-the same synthesis up to that rescale.
+the same synthesis up to that rescale. It is on by default.
 """
 
 from __future__ import annotations
@@ -39,7 +39,10 @@ def per_sample(x: torch.Tensor, reduce) -> torch.Tensor:
 
 
 class TestSynthSegZscoreOutput(SmaugLabTestCase):
-    def test_the_default_still_returns_the_unit_interval(self):
+    def test_it_is_on_by_default(self):
+        self.assertTrue(RandomSynthSegGPU(p=1.0, n_channels=1).zscore_output)
+
+    def test_off_still_returns_the_unit_interval(self):
         out = synthesise(zscore_output=False)
         self.assertGreaterEqual(float(out.min()), 0.0)
         self.assertLessEqual(float(out.max()), 1.0)

@@ -83,7 +83,7 @@
             "svf_integration_steps": 7,
             "thickness": null,
             "translation_bounds": false,
-            "zscore_output": false
+            "zscore_output": true
         },
         "RandomPaletteGPU": {
             "alpha_magnitude_range": [

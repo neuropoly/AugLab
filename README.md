@@ -200,7 +200,8 @@ traced back to the file that produced it.
 
 The SynthSeg config hashed to `0d5d802f` until `em_merge_prob: 0.0` was added to it;
 the two files generate identically, so a run folder named `...-c-0d5d802f` is the same
-setup.
+setup. It does not set `RandomSynthSegGPU.zscore_output`, whose default became `true`
+after the paper, so on current code it z-scores the synthesis and the paper did not.
 
 Despite the name, "SynthSeg" is not "Ours plus SynthSeg": it is Ours with all six
 transfer augmentations (`RandomScharrGPU`, `RandomUnsharpMaskGPU`, `RandomRandConvGPU`,
