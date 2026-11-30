@@ -52,19 +52,35 @@ def cap_of(name: str, configuration: str) -> int | None:
     return int(match.group(1)) if match else None
 
 
+def capped_architecture(plans: dict, configuration: str, cap: int) -> dict:
+    """The architecture of ``configuration`` with every stage capped at ``cap`` channels."""
+    architecture = resolve(plans, configuration)["architecture"]
+    widths = architecture["arch_kwargs"]["features_per_stage"]
+    architecture["arch_kwargs"]["features_per_stage"] = [min(width, cap) for width in widths]
+    return architecture
+
+
 def add_candidates(plans: dict, configuration: str) -> list[str]:
     """Write every candidate of ``configuration`` into ``plans``; return their names, widest first.
 
     An existing entry of the same name is replaced. Entries with other caps, such as
     leftovers of a different search, are left alone and are not candidates of this one.
     """
-    architecture = resolve(plans, configuration)["architecture"]
-    widths = architecture["arch_kwargs"]["features_per_stage"]
+    widest = resolve(plans, configuration)["architecture"]["arch_kwargs"]["features_per_stage"][-1]
     names = []
-    for cap in caps(widths[-1]):
-        capped = copy.deepcopy(architecture)
-        capped["arch_kwargs"]["features_per_stage"] = [min(width, cap) for width in widths]
+    for cap in caps(widest):
         name = candidate_name(configuration, cap)
-        plans["configurations"][name] = {"inherits_from": configuration, "architecture": capped}
+        plans["configurations"][name] = {"inherits_from": configuration, "architecture": capped_architecture(plans, configuration, cap)}
         names.append(name)
     return names
+
+
+def narrowed(plans: dict, configuration: str, cap: int) -> dict:
+    """A copy of ``plans`` in which ``configuration`` itself is narrowed to cap ``cap``.
+
+    Training it keeps the configuration's name, and so its output folder. nnU-Net copies these
+    plans into the run folder, which is how inference rebuilds the narrowed network.
+    """
+    out = copy.deepcopy(plans)
+    out["configurations"][configuration]["architecture"] = capped_architecture(plans, configuration, cap)
+    return out
