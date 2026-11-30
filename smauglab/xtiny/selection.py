@@ -106,3 +106,17 @@ def select_from_rows(rows: Iterable[Mapping[str, str]], configuration: str) -> S
             by_cap[cap] = (row["cfg"], int(float(row["params"])), score)
     ordered = [by_cap[cap] for cap in sorted(by_cap, reverse=True)]
     return select([c for c, _, _ in ordered], [p for _, p, _ in ordered], [s for _, _, s in ordered])
+
+
+def report(selection: Selection) -> str:
+    """The table the choice was made from, and the choice."""
+    lines = [f"{'candidate':<32} {'params':>12} {'S':>12} {'S~':>7} {'d':>7} {'TVpost-TVpre':>13}"]
+    for i, config in enumerate(selection.configs):
+        step = f"{selection.steps[i]:7.4f}" if i < len(selection.steps) else " " * 7
+        split = f"{selection.objective[i]:13.4f}" if i in selection.objective else ""
+        mark = "  <-" if i == selection.k else ""
+        lines.append(
+            f"{config:<32} {selection.params[i]:>12,} {selection.scores[i]:12.5g} {selection.normalized[i]:7.4f} {step} {split}{mark}".rstrip()
+        )
+    lines.append(f"XTinyU-Net: {selection.chosen} ({selection.params[selection.k]:,} parameters)")
+    return "\n".join(lines)

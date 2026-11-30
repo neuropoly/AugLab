@@ -42,6 +42,7 @@ from smauglab.registry import Backend
 from smauglab.trainers.utils import DownsampleSegForDSTransformCustom, nnunet_tail_transforms
 from smauglab.transforms.build import build_cpu_pipeline, build_gpu_pipeline
 from smauglab.transforms.gpu.base import AugmentationSequentialCustom
+from smauglab.xtiny.config import XTINY_ENV
 
 #: Env var naming the config to train with.
 CONFIG_ENV = "SMAUGLAB_PARAMS_JSON"
@@ -178,6 +179,15 @@ class nnUNetTrainerDAExtGPU(nnUNetTrainer):
     """
 
     def __init__(self, plans: dict, configuration: str, fold: int, dataset_json: dict, device: torch.device = torch.device("cuda")):
+        # XTinyU-Net narrows the configuration before nnU-Net reads the plans, so the network it
+        # builds and the plans.json it saves into the run folder, which inference rebuilds the
+        # network from, both carry the narrowed widths.
+        xtiny_record = None
+        xtiny_path = os.environ.get(XTINY_ENV)
+        if xtiny_path:
+            from smauglab.xtiny.nnunet import plans_for_training
+
+            plans, xtiny_record = plans_for_training(xtiny_path, plans, configuration, dataset_json, device)
         super().__init__(plans, configuration, fold, dataset_json, device)
 
         json_path = resolve_config_path()
@@ -207,6 +217,8 @@ class nnUNetTrainerDAExtGPU(nnUNetTrainer):
         )
 
         _record_config(json_path, os.path.join(self.output_folder, "transform_params_used_for_training.json"))
+        if xtiny_record is not None:
+            _record_config(str(xtiny_record), os.path.join(self.output_folder, "xtiny_used_for_training.json"))
 
         # A non-finite loss is otherwise invisible: `GradScaler` skips the step without a
         # word, so the run stops learning and the only symptom is `train_loss nan` in the

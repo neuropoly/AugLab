@@ -120,33 +120,61 @@ non-finite step. Resets are written to the training log and counted in the epoch
 
 `smauglab_xtiny` implements XTinyU-Net ([Kimbowa et al., MICCAI 2026](https://arxiv.org/abs/2605.09639)). It
 narrows an nnU-Net configuration as far as the dataset allows, and it decides this at initialization without
-training a single candidate. It needs a dataset preprocessed for the base configuration:
+training a single candidate. It needs a dataset preprocessed for the base configuration.
 
-```bash
-smauglab_xtiny derive -d 804 -c 3d_fullres -p nnUNetPlans
-nnUNetv2_train 804 3d_fullres_xtiny10 0 -p nnUNetPlans -tr nnUNetTrainerDAExtGPU
+Its settings live in an XTinyU-Net config, which you pass to the trainer next to the augmentation config.
+[smauglab/configs/xtiny/xtiny_paper.json](smauglab/configs/xtiny/xtiny_paper.json) is the paper's setup:
+
+```json
+{ "XTINY": { "trainer": "nnUNetTrainer", "num_samples": "all", "seed": 369 } }
 ```
 
-`derive` runs three steps:
+```bash
+SMAUGLAB_XTINY_JSON=/abs/path/xtiny_paper.json SMAUGLAB_PARAMS_JSON=/abs/path/params.json \
+    nnUNetv2_train 804 3d_fullres 0 -p nnUNetPlans -tr nnUNetTrainerDAExtGPU
+```
+
+The trainer narrows `3d_fullres` before nnU-Net builds anything, so the run keeps the configuration's name.
+The plans nnU-Net saves into the run folder carry the narrowed widths, so `nnUNetv2_predict` needs no extra
+setting. The first training of a setup derives the narrowing, which takes minutes, and writes a record to
+`$nnUNet_preprocessed/<dataset>/xtiny/<plans>__<configuration>__<key>.json`. Here `key` hashes the XTinyU-Net
+config together with the base configuration as the plans resolve it. Every later fold, resume and validation
+reads that record instead of scoring again, so all of them train the same network. Each run folder gets a copy
+as `xtiny_used_for_training.json`, next to `transform_params_used_for_training.json`. Keep
+`SMAUGLAB_XTINY_JSON` set when you continue a training or run `--val`. Without it, the trainer builds the full
+network and the checkpoint will not load.
+
+To derive ahead of training, and to see the scores:
+
+```bash
+smauglab_xtiny derive -d 804 -c 3d_fullres -p nnUNetPlans --config /abs/path/xtiny_paper.json
+```
+
+This writes the same record, or reports the existing one. It also writes the candidates into the plans
+file as `<configuration>_xtiny<c>`, so you can also train the chosen one by name:
+`nnUNetv2_train 804 3d_fullres_xtiny10 0 ...`.
+
+The derivation runs three steps:
 
 1. **Candidates.** It writes `<configuration>_xtiny<c>` into the plans file. Every stage is capped at `c`
    channels, with `c` running from the width of the last stage, halved, down to 1. A 2D plan at 512 gives the
    paper's 10 candidates, and a 3D plan at 320 gives 9. Nothing else changes.
-2. **Sensitivity.** It builds each candidate through the trainer (`-tr`, default `nnUNetTrainer`), always from
-   the same seed (`--seed`, default 369). It then takes `||grad_x sum M(x)||_2` on each of the K training
-   cases (`--num_samples`, default all) and averages it over the cases. A 2D configuration sees the middle
+2. **Sensitivity.** It builds each candidate through the config's `trainer`, always from the config's `seed`.
+   It then takes `||grad_x sum M(x)||_2` on each of the K training cases (`num_samples`, or every case for
+   `"all"`) and averages it over the cases. A 2D configuration sees the middle
    slice of each case, and a 3D one sees the centre patch.
 3. **Collapse split.** It min-max normalizes the scores. With the candidates ordered widest first, it picks
    the split `k` that maximizes the mean absolute step after it minus the mean absolute step up to it. The
    answer is candidate `k`.
 
-The scores are written to `<out_dir>/<dataset>_<configuration>_xtiny_K<n>_seed<seed>.csv`.
+`derive` also writes the scores to `<out_dir>/<dataset>_<configuration>_xtiny_K<n>_seed<seed>.csv`.
 `smauglab_xtiny select <csv> -c <configuration>` re-runs step 3 on that file.
 
 Where the arXiv text (v2) and the authors' code disagree, this follows the code, since the code produced the
 published numbers. The score is the mean of the per-case norms, not their RMS. The split windows are means
 over `k = 1 .. N-4`, not sums over `k = 2 .. N-1`. The paper and its code are 2D only, so the centre patch for
-3D configurations is the one extension.
+3D configurations is the one extension. The paper itself derived and trained 2D configurations with nnU-Net's
+default trainer and augmentation.
 
 Worth knowing before you use it:
 
