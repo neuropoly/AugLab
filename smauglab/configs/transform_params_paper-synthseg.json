@@ -70,7 +70,8 @@
             "em_n_iters": 20,
             "em_max_fit_voxels": 100000,
             "em_same_on_batch": false,
-            "em_merge_prob": 0.0
+            "em_merge_prob": 0.0,
+            "zscore_output": false
         },
         "RandomInverseGPU": {
             "retain_stats": true,
