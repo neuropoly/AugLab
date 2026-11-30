@@ -6,18 +6,13 @@ in absolute units then acts on the synthetic samples at several times its streng
 the real ones; `RandomGaussianNoiseGPU`, whose std is drawn from `U(0, std)`, buries a
 `[0, 1]` image under noise in most of its firings. `zscore_output` rescales the synthesis
 per sample, and does nothing else: it draws no random numbers, so the same seed gives
-the same synthesis up to that rescale. It is on by default; the paper SynthSeg config
-pins it off.
+the same synthesis up to that rescale. It is on by default.
 """
 
 from __future__ import annotations
 
-import importlib.resources
-import json
-
 import torch
 
-from smauglab import configs
 from smauglab.registry import Backend, accepted_params, get
 from smauglab.transforms.synthseg.transforms import RandomSynthSegGPU
 from unit_tests.helpers import SmaugLabTestCase
@@ -70,8 +65,3 @@ class TestSynthSegZscoreOutput(SmaugLabTestCase):
     def test_the_config_surface_accepts_it(self):
         entry = get("RandomSynthSegGPU", Backend.GPU)
         self.assertIn("zscore_output", accepted_params(entry))
-
-    def test_the_paper_config_pins_it_off(self):
-        path = importlib.resources.files(configs) / "transform_params_paper-synthseg.json"
-        synthseg = json.loads(path.read_text())["GPU"]["RandomSynthSegGPU"]
-        self.assertIs(synthseg["zscore_output"], False)

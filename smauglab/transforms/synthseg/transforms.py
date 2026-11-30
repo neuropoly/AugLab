@@ -108,8 +108,7 @@ class RandomSynthSegGPU(ImageOnlyTransform):
             training patch, and every later transform that works in absolute units --
             ``RandomGaussianNoiseGPU`` draws its std from ``U(0, std)`` -- then acts on the
             synthetic samples at five times the strength it has on the real ones.
-            Default True; False keeps the ``[0, 1]`` output, which the paper SynthSeg
-            config pins.
+            Default True; False keeps the ``[0, 1]`` output.
         p: application probability (Kornia convention).
         Remaining kwargs are forwarded to :class:`SynthSegGenerator` (e.g.
         ``n_channels``, ``prior_means``, ``bias_field_std``, ``gamma_std``,
