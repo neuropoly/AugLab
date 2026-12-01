@@ -141,6 +141,18 @@ class TestScorerInputs(unittest.TestCase):
         other_case = augmented_copies(pipeline, x, y, 1, (369, 8), torch.device("cpu"))
         self.assertFalse(torch.equal(copies[0], other_case[0]))
 
+    def test_cudnn_autotuning_is_off_inside_and_restored_after(self):
+        from smauglab.xtiny.nnunet import _no_cudnn_autotuning
+
+        saved = torch.backends.cudnn.benchmark
+        try:
+            torch.backends.cudnn.benchmark = True
+            with _no_cudnn_autotuning():
+                self.assertFalse(torch.backends.cudnn.benchmark)
+            self.assertTrue(torch.backends.cudnn.benchmark)
+        finally:
+            torch.backends.cudnn.benchmark = saved
+
     def test_a_case_is_cut_to_its_input_and_its_labels_cleaned(self):
         from smauglab.xtiny.nnunet import CaseSource
 

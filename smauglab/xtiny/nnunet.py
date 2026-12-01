@@ -35,9 +35,15 @@ What makes it fast, without changing what is computed:
   nonzero region: preprocessing with labels counts that label inside the mask. The inputs
   stay in memory: with ``num_samples="all"`` on a large 3D dataset, and more so with
   augmented draws, that can be several GB.
-* **No torch.compile.** Each network scores K inputs once, so compiling it (about a minute
-  per 3D candidate on an A40) costs far more than it saves. Compiled and eager scores agree
-  to about 1e-5 relative.
+* **No torch.compile.** Each network scores K inputs once, so compiling it costs far more
+  than it saves. On Dataset804 (3D, K=20, A40) the paper's nine candidates score in 26 s,
+  against 121 s compiled and preprocessed from ``imagesTr`` as the release does. Eager and
+  compiled scores agree within 5e-4 relative there, inside the 1.4e-3 by which two compiled
+  runs on the GPU differ.
+* **No cuDNN autotuning.** Every candidate is a network of new shapes, which autotuning
+  would tune again for K inputs: on the same data the five candidates of a bisection score
+  in 10 s with it off, 22 s with it on (as ``nnUNetv2_train`` sets it). It is off while
+  deriving and restored after.
 * **Bisection.** ``search.kind = "bisect"`` scores at most ``2 + max_iterations``
   candidates (`smauglab.xtiny.search`), against 9 or 10 for the paper's ladder.
 
@@ -152,6 +158,17 @@ def _scratch_results_folder():
             yield
         finally:
             trainer_module.nnUNet_results = saved
+
+
+@contextlib.contextmanager
+def _no_cudnn_autotuning() -> Iterator[None]:
+    """Turn cuDNN autotuning off, and restore the caller's setting on exit (see the module docstring)."""
+    saved = torch.backends.cudnn.benchmark
+    torch.backends.cudnn.benchmark = False
+    try:
+        yield
+    finally:
+        torch.backends.cudnn.benchmark = saved
 
 
 def _open_preprocessed(folder: str) -> tuple[list[str], Callable[[str], tuple]]:
@@ -487,7 +504,7 @@ def derive_or_read(
     if path.is_file():
         return read_record(path), path, False
     # XTINY_ENV hidden, so a scoring trainer cannot start a derivation of its own.
-    with preserved_rng(), _environ(**{XTINY_ENV: None}):
+    with preserved_rng(), _environ(**{XTINY_ENV: None}), _no_cudnn_autotuning():
         record = derive(config, plans, configuration, dataset_json, device, augmentation)
     return write_once(path, record), path, True
 

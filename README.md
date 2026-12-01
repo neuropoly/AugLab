@@ -144,10 +144,10 @@ SMAUGLAB_XTINY_JSON=/abs/path/xtiny_paper.json SMAUGLAB_PARAMS_JSON=/abs/path/pa
 
 The trainer narrows `3d_fullres` before nnU-Net builds anything, so the run keeps the configuration's name.
 The plans nnU-Net saves into the run folder carry the narrowed widths, so `nnUNetv2_predict` needs no extra
-setting. The first training of a setup derives the narrowing, which takes minutes, and writes a record to
-`$nnUNet_preprocessed/<dataset>/xtiny/<plans>__<configuration>__<key>.json`. Here `key` hashes the XTinyU-Net
-config together with the base configuration as the plans resolve it, and the augmentation config when
-augmented inputs are scored. Every later fold, resume and validation reads that record instead of scoring
+setting. The first training of a setup derives the narrowing, which takes under a minute for K=20 in 3D, and
+writes a record to `$nnUNet_preprocessed/<dataset>/xtiny/<plans>__<configuration>__<key>.json`. Here `key`
+hashes the XTinyU-Net config together with the base configuration as the plans resolve it, and the
+augmentation config when augmented inputs are scored. Every later fold, resume and validation reads that record instead of scoring
 again, so all of them train the same network. Each run folder gets a copy as `xtiny_used_for_training.json`,
 next to `transform_params_used_for_training.json`. Keep `SMAUGLAB_XTINY_JSON` set when you continue a training
 or run `--val`. Without it, the trainer builds the full network and the checkpoint will not load.
@@ -201,8 +201,10 @@ scores at most 7 candidates and pins the boundary to about a third of an octave 
 Worth knowing before you use it:
 
 - Scoring is fast. The inputs are read from the preprocessed dataset, only the patch each needs, instead of
-  preprocessing every case again, and the candidates are not compiled (compiled and eager scores agree to
-  about 1e-5 relative).
+  preprocessing every case again. The candidates are neither compiled nor cuDNN-autotuned, since each network
+  sees only K inputs. On Dataset804 (3D, K=20, one A40), the paper's 9 candidates score in 26 s against 121 s
+  before, and a 5-iteration bisection in 15 s, or 35 s with 2 augmented draws per case. Eager scores match
+  compiled ones within 5e-4 relative, less than two compiled runs differ from each other (1.4e-3).
 - On the 3D datasets we measured, the score stays within about 4x from cap 320 down to cap 2-4 and collapses
   only at cap 1. Any rule that follows the collapse then lands far narrower than the trained accuracy would
   suggest, and the paper's own split lands at `xtiny10` only because its window cannot go further.
