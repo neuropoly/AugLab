@@ -1,13 +1,16 @@
 """Where a derivation is kept, so every training of a setup narrows to the same network.
 
 A derivation depends on the XTinyU-Net config, on the base configuration as the plans
-resolve it (architecture, patch, spacing, normalization, ...) and on the dataset's
-training cases. Its record is kept beside the plans:
+resolve it (architecture, patch, spacing, normalization, ...), on the dataset's training
+cases and, when it scores augmented inputs, on the augmentation config. Its record is kept
+beside the plans:
 
     $nnUNet_preprocessed/<dataset>/xtiny/<plans>__<configuration>__<key>.json
 
 with ``key`` the first 8 hex digits of ``config_hash({"xtiny": <config file>, "base": <resolved
-base configuration>})``. The first record written there is final. A run that finds it
+base configuration>})``, plus ``"augmentation": <augmentation config>`` when the config sets
+``augmented_draws``. A derivation on raw inputs alone is thus shared by every augmentation
+config. The first record written there is final. A run that finds it
 reads it instead of scoring, and runs that start together and all score (DDP ranks, folds
 launched at once) all train with the one written first. Without that, two runs that scored
 separately could narrow to different caps where GPU float noise moves a close split.
@@ -30,12 +33,20 @@ from smauglab.xtiny.config import XTinyConfig
 from smauglab.xtiny.family import resolve
 
 
-def record_key(config: XTinyConfig, plans: dict, configuration: str) -> str:
-    return config_hash({"xtiny": config.payload, "base": resolve(plans, configuration)})[:8]
+def record_key(config: XTinyConfig, plans: dict, configuration: str, augmentation: dict | None = None) -> str:
+    """``augmentation`` is the augmentation config's payload; it counts only when the config scores augmented inputs."""
+    identity = {"xtiny": config.payload, "base": resolve(plans, configuration)}
+    if config.augmented_draws:
+        if augmentation is None:
+            raise ValueError("an XTinyU-Net config with augmented_draws needs the augmentation config it draws from")
+        identity["augmentation"] = augmentation
+    return config_hash(identity)[:8]
 
 
-def record_path(preprocessed_root: str | Path, plans: dict, configuration: str, config: XTinyConfig) -> Path:
-    key = record_key(config, plans, configuration)
+def record_path(
+    preprocessed_root: str | Path, plans: dict, configuration: str, config: XTinyConfig, augmentation: dict | None = None
+) -> Path:
+    key = record_key(config, plans, configuration, augmentation)
     return Path(preprocessed_root) / plans["dataset_name"] / "xtiny" / f"{plans['plans_name']}__{configuration}__{key}.json"
 
 

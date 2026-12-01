@@ -10,16 +10,18 @@ import contextlib
 import copy
 import io
 import math
+import random
 import tempfile
 import unittest
 from pathlib import Path
 
+import numpy as np
 import torch
 
 from smauglab.xtiny import cli
-from smauglab.xtiny.family import add_candidates, cap_of, caps, resolve
-from smauglab.xtiny.selection import MIN_CANDIDATES, normalize, select, select_from_rows, split_objective
-from smauglab.xtiny.sensitivity import center_fit, input_sensitivity, proxy_input
+from smauglab.xtiny.family import add_candidates, cap_of, capped_widths, caps, ladder, resolve, uncapped_widths
+from smauglab.xtiny.selection import MIN_CANDIDATES, min_candidates, normalize, select, select_from_rows, split_objective
+from smauglab.xtiny.sensitivity import center_fit, input_sensitivity, proxy_input, proxy_window
 
 
 def _plans() -> dict:
@@ -82,6 +84,29 @@ class TestFamily(unittest.TestCase):
         self.assertEqual(merged["batch_size"], 2)
         self.assertEqual(merged["architecture"]["arch_kwargs"]["features_per_stage"], [10] * 6)
 
+    def test_the_paper_candidates_are_unchanged_by_the_extension(self):
+        for widths in ([32, 64, 128, 256, 320, 320], [32, 64, 128, 256, 512, 512, 512, 512], [16, 32, 64, 128]):
+            for cap in caps(max(widths)):
+                self.assertEqual(capped_widths(widths, cap), [min(w, cap) for w in widths])
+
+    def test_above_the_base_the_held_stages_keep_doubling(self):
+        self.assertEqual(uncapped_widths([32, 64, 128, 256, 320, 320]), [32, 64, 128, 256, 512, 1024])
+        self.assertEqual(uncapped_widths([32, 64, 128, 256, 512, 512, 512]), [32, 64, 128, 256, 512, 1024, 2048])
+        self.assertEqual(capped_widths([32, 64, 128, 256, 320, 320], 640), [32, 64, 128, 256, 512, 640])
+        self.assertEqual(capped_widths([32, 64, 128, 256, 320, 320], 2000), [32, 64, 128, 256, 512, 1024])
+        plans = _plans()
+        add_candidates(plans, "3d_fullres_custom", [640])
+        merged = resolve(plans, "3d_fullres_custom_xtiny640")
+        self.assertEqual(merged["architecture"]["arch_kwargs"]["features_per_stage"], [32, 64, 128, 256, 512, 640])
+        self.assertEqual(merged["patch_size"], [128, 128, 128])
+
+    def test_the_ladder(self):
+        self.assertEqual(ladder(320, 1, 320), caps(320))
+        self.assertEqual(ladder(320, 1, 640), [640, *caps(320)])
+        self.assertEqual(ladder(320, 1, 1300), [1280, 640, *caps(320)])
+        self.assertEqual(ladder(320, 1, 639), caps(320))
+        self.assertEqual(ladder(320, 5, 100), [80, 40, 20, 10, 5])
+
     def test_cap_of_only_matches_its_own_base(self):
         self.assertEqual(cap_of("2d_xtiny8", "2d"), 8)
         self.assertIsNone(cap_of("3d_fullres_xtiny8", "2d"))
@@ -126,6 +151,42 @@ class TestSelection(unittest.TestCase):
         with self.assertRaises(ValueError):
             select([f"c{i}" for i in range(MIN_CANDIDATES)], range(MIN_CANDIDATES), [1.0, 2.0, 3.0, 4.0, math.inf])
         select([f"c{i}" for i in range(MIN_CANDIDATES)], range(MIN_CANDIDATES), [1.0, 2.0, 3.0, 4.0, 5.0])
+
+    def test_a_window_of_one_reaches_every_split_but_the_last_two(self):
+        self.assertEqual(list(split_objective(np.arange(9.0), window=1)), list(range(7)))
+        self.assertEqual(list(split_objective(np.arange(9.0), window=2)), list(range(1, 6)))
+        self.assertEqual(min_candidates(1), 3)
+        configs = [f"c{i}" for i in range(9)]
+        # One huge last step, the shape every recorded 3D curve has: the paper's window stops at k = N-4.
+        scores = [5.3e4, 3.8e4, 5.3e4, 3.7e4, 3.9e4, 8.9e4, 1.9e4, 7.0e4, 1.5e6]
+        self.assertEqual(select(configs, range(9), scores).k, 5)
+        loose = select(configs, range(9), scores, window=1)
+        self.assertEqual((loose.k, loose.boundary, loose.chosen), (6, 7, "c6"))
+        # Unstable right below the base: only the loose window can return the base itself.
+        unstable = [1.0, 1.0, 9.0, 2.0, 9.0, 2.0, 9.0, 2.0, 9.0]
+        self.assertEqual(select(configs, range(9), unstable).chosen, "c1")
+        self.assertEqual(select(configs, range(9), unstable, window=1).chosen, "c0")
+        select(configs[:3], range(3), [1.0, 2.0, 3.0], window=1)
+
+    def test_the_safety_offset_counts_rungs_from_the_boundary(self):
+        configs = [f"c{i}" for i in range(9)]
+        scores = [5.3e4, 3.8e4, 5.3e4, 3.7e4, 3.9e4, 8.9e4, 1.9e4, 7.0e4, 1.5e6]
+        for offset, chosen in ((0, "c6"), (1, "c5"), (2, "c4"), (9, "c0")):
+            selection = select(configs, range(9), scores, safety_offset=offset)
+            self.assertEqual((selection.boundary, selection.chosen), (6, chosen))
+
+    def test_the_paper_settings_choose_what_the_paper_rule_chooses(self):
+        """The window and the offset change nothing at their paper values: the release's k, on random curves."""
+        rng = random.Random(0)
+        for _ in range(20000):
+            n = rng.randint(5, 12)
+            scores = [rng.choice([rng.random(), rng.random() * 10 ** rng.randint(0, 6), 1.0]) for _ in range(n)]
+            normalized = normalize(scores)
+            steps = np.abs(np.diff(normalized))
+            objective = {k: float(np.mean(steps[k + 1 :]) - np.mean(steps[: k + 1])) for k in range(1, n - 3)}
+            expected = max(objective, key=lambda k: objective[k])
+            selection = select([f"c{i}" for i in range(n)], range(n), scores)
+            self.assertEqual((selection.k, selection.index), (expected, expected))
 
     def test_rows_are_filtered_ordered_and_deduplicated(self):
         rows = [
@@ -193,6 +254,20 @@ class TestProxyInput(unittest.TestCase):
         self.assertEqual(tuple(out.shape), (1, 1, 4, 4, 6))
         self.assertTrue(torch.equal(out[0], case[:, 2:6]))
 
+    def test_the_window_holds_everything_the_input_is_cut_from(self):
+        """Reading only `proxy_window` of a case gives the input `center_fit` makes of the whole case."""
+        rng = random.Random(0)
+        for _ in range(300):
+            shape = (rng.randint(1, 2), *(rng.randint(1, 12) for _ in range(3)))
+            patch = tuple(rng.randint(1, 12) for _ in range(rng.choice((2, 3))))
+            case = torch.randn(shape)
+            whole = case[:, case.shape[1] // 2] if len(patch) == 2 else case
+            expected = center_fit(whole.unsqueeze(0), patch)
+            window = proxy_window(shape, patch)
+            self.assertTrue(torch.equal(proxy_input(case, patch), expected))
+            self.assertTrue(torch.equal(center_fit(case[window].unsqueeze(0), patch), expected))
+            self.assertLessEqual(case[window].numel(), max(math.prod(patch) * shape[0], 1) * (shape[1] if len(patch) == 3 else 1))
+
 
 class TestSelectCommand(unittest.TestCase):
     def test_replays_a_scores_csv(self):
@@ -206,6 +281,18 @@ class TestSelectCommand(unittest.TestCase):
             with contextlib.redirect_stdout(out):
                 self.assertEqual(cli.main(["select", str(path), "-c", "2d"]), 0)
         self.assertIn("XTinyU-Net: 2d_xtiny8", out.getvalue())
+
+    def test_replays_with_a_loose_window_and_no_offset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "scores.csv"
+            rows = ["cfg,params,jacobian"] + [
+                f"2d_xtiny{c},{p},{s}" for c, p, s in zip((32, 16, 8, 4, 2, 1), range(6, 0, -1), (1, 1, 1, 1, 1, 9))
+            ]
+            path.write_text("\n".join(rows) + "\n")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(cli.main(["select", str(path), "-c", "2d", "--split_window", "1", "--safety_offset", "0"]), 0)
+        self.assertIn("XTinyU-Net: 2d_xtiny2", out.getvalue())
 
 
 if __name__ == "__main__":

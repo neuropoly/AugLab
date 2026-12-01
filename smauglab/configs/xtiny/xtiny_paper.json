@@ -1,8 +1,12 @@
 {
-    "_comment": "XTinyU-Net as published (Kimbowa et al., MICCAI 2026, arXiv:2605.09639), with the settings of the authors' release (alvinkimbowa/xtinyunet 983cae9) and its MICCAI reproduction notebook: every training case scored, seed 369, candidates built by nnUNetTrainer. The paper derived and trained 2D configurations with nnU-Net's default trainer.",
+    "_comment": "XTinyU-Net as published (Kimbowa et al., MICCAI 2026, arXiv:2605.09639), with the settings of the authors' release (alvinkimbowa/xtinyunet 983cae9) and its MICCAI reproduction notebook: every training case scored, seed 369, candidates built by nnUNetTrainer, the halving ladder from the base width down to 1, the collapse split with two steps per window, and the release's answer, one rung above the boundary. The paper derived and trained 2D configurations with nnU-Net's default trainer.",
     "XTINY": {
         "trainer": "nnUNetTrainer",
         "num_samples": "all",
-        "seed": 369
+        "seed": 369,
+        "caps": {"min": 1, "max_factor": 1},
+        "search": {"kind": "sweep", "split_window": 2},
+        "safety_offset": 1,
+        "augmented_draws": 0
     }
 }

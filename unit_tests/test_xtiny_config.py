@@ -43,42 +43,115 @@ def _write(payload) -> Path:
     return path
 
 
+#: The paper's settings, the values every test config starts from.
+PAPER = {
+    "trainer": "nnUNetTrainer",
+    "num_samples": "all",
+    "seed": 369,
+    "caps": {"min": 1, "max_factor": 1},
+    "search": {"kind": "sweep", "split_window": 2},
+    "safety_offset": 1,
+    "augmented_draws": 0,
+}
+
+
 def _config(**section):
-    return load_xtiny_config(_write({"XTINY": {"trainer": "nnUNetTrainer", "num_samples": "all", "seed": 369, **section}}))
+    return load_xtiny_config(_write({"XTINY": {**PAPER, **section}}))
 
 
 class TestConfig(unittest.TestCase):
     def test_the_paper_config(self):
         config = load_xtiny_config(paper_config_path())
         self.assertEqual((config.trainer, config.num_samples, config.seed), ("nnUNetTrainer", None, 369))
+        self.assertEqual((config.min_cap, config.max_factor, config.max_cap(320)), (1, 1.0, 320))
+        self.assertEqual((config.search, config.split_window, config.max_iterations), ("sweep", 2, None))
+        self.assertEqual((config.safety_offset, config.augmented_draws), (1, 0))
         self.assertEqual(config.hash, config_hash(json.loads(paper_config_path().read_text())))
+
+    def test_the_bisection_config(self):
+        config = load_xtiny_config(paper_config_path().with_name("xtiny_bisect.json"))
+        self.assertEqual((config.search, config.max_iterations, config.split_window), ("bisect", 5, None))
+        self.assertEqual((config.min_cap, config.max_cap(320), config.max_cap(512)), (1, 640, 1024))
+        self.assertEqual((config.safety_offset, config.augmented_draws), (1, 0))
 
     def test_a_number_of_samples(self):
         self.assertEqual(_config(num_samples=20).num_samples, 20)
 
     def test_comments_are_ignored(self):
-        load_xtiny_config(_write({"_comment": "x", "XTINY": {"_note": "y", "trainer": "t", "num_samples": 1, "seed": 0}}))
+        load_xtiny_config(_write({"_comment": "x", "XTINY": {"_note": "y", **PAPER, "caps": {"_c": 1, "min": 1, "max_factor": 1}}}))
 
     def test_every_problem_is_reported(self):
-        path = _write({"GPU": {}, "XTINY": {"trainer": "", "num_samples": 0, "seed": True, "tol": 2}})
+        section = {
+            **PAPER,
+            "trainer": "",
+            "num_samples": 0,
+            "seed": True,
+            "tol": 2,
+            "caps": {"min": 0, "max_factor": -1, "max": 3},
+            "search": {"kind": "bisect", "split_window": 2},
+            "safety_offset": -1,
+            "augmented_draws": 1.5,
+        }
         with self.assertRaises(ValueError) as caught:
-            load_xtiny_config(path)
+            load_xtiny_config(_write({"GPU": {}, "XTINY": section}))
         message = str(caught.exception)
-        for problem in ("'GPU'", "XTINY.tol", "XTINY.trainer", "XTINY.num_samples", "XTINY.seed"):
+        for problem in (
+            "'GPU'",
+            "XTINY.tol",
+            "XTINY.trainer",
+            "XTINY.num_samples",
+            "XTINY.seed",
+            "XTINY.caps.min",
+            "XTINY.caps.max_factor",
+            "unknown key XTINY.caps.max",
+            "unknown key XTINY.search.split_window",
+            "missing key XTINY.search.max_iterations",
+            "XTINY.safety_offset",
+            "XTINY.augmented_draws",
+        ):
             self.assertIn(problem, message)
 
     def test_every_key_is_required(self):
-        with self.assertRaisesRegex(ValueError, "missing key XTINY.seed"):
-            load_xtiny_config(_write({"XTINY": {"trainer": "nnUNetTrainer", "num_samples": "all"}}))
+        for key in PAPER:
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, f"missing key XTINY.{key}"):
+                load_xtiny_config(_write({"XTINY": {k: v for k, v in PAPER.items() if k != key}}))
+        with self.assertRaisesRegex(ValueError, "missing key XTINY.caps.max_factor"):
+            _config(caps={"min": 1})
+        with self.assertRaisesRegex(ValueError, "missing key XTINY.search.split_window"):
+            _config(search={"kind": "sweep"})
 
     def test_an_augmentation_config_is_not_an_xtiny_config(self):
         with self.assertRaisesRegex(ValueError, "missing the 'XTINY' section"):
             load_xtiny_config(_write({"GPU": {"RandomScharrGPU": {}}}))
 
     def test_bad_values(self):
-        for section in ({"num_samples": "some"}, {"num_samples": 2.0}, {"num_samples": True}, {"seed": "369"}, {"seed": 1.5}):
+        for section in (
+            {"num_samples": "some"},
+            {"num_samples": 2.0},
+            {"num_samples": True},
+            {"seed": "369"},
+            {"seed": 1.5},
+            {"caps": [1, 2]},
+            {"caps": {"min": 1.0, "max_factor": 1}},
+            {"caps": {"min": 1, "max_factor": True}},
+            {"caps": {"min": 1, "max_factor": "2x"}},
+            {"caps": {"min": 1, "max_factor": 0}},
+            {"search": "bisect"},
+            {"search": {"kind": "grid"}},
+            {"search": {"kind": "bisect", "max_iterations": 0}},
+            {"search": {"kind": "sweep", "split_window": 0}},
+            {"safety_offset": 1.0},
+            {"augmented_draws": -1},
+        ):
             with self.subTest(section=section), self.assertRaises(ValueError):
                 _config(**section)
+
+    def test_loose_settings(self):
+        config = _config(
+            caps={"min": 4, "max_factor": 1.5}, search={"kind": "sweep", "split_window": 1}, safety_offset=0, augmented_draws=2
+        )
+        self.assertEqual((config.min_cap, config.max_cap(320), config.split_window), (4, 480, 1))
+        self.assertEqual((config.safety_offset, config.augmented_draws), (0, 2))
 
 
 class TestNarrowed(unittest.TestCase):
@@ -97,6 +170,12 @@ class TestNarrowed(unittest.TestCase):
         widths = resolve(narrowed(_plans(), "3d_fullres", 80), "3d_fullres")["architecture"]["arch_kwargs"]["features_per_stage"]
         self.assertEqual(widths, [32, 64, 80, 80, 80, 80])
 
+    def test_a_cap_above_the_base_widens_it(self):
+        widths = resolve(narrowed(_plans(), "3d_fullres_custom", 640), "3d_fullres_custom")["architecture"]["arch_kwargs"][
+            "features_per_stage"
+        ]
+        self.assertEqual(widths, [32, 64, 128, 256, 512, 640])
+
 
 class TestRecord(unittest.TestCase):
     def test_the_key_follows_the_config_and_the_resolved_base(self):
@@ -110,6 +189,15 @@ class TestRecord(unittest.TestCase):
         unrelated = _plans()
         unrelated["configurations"]["2d"] = {"patch_size": [8, 8]}
         self.assertEqual(key, record_key(config, unrelated, "3d_fullres_custom"))
+
+    def test_the_augmentation_config_counts_only_when_drawn_from(self):
+        plans, raw, drawn = _plans(), _config(), _config(augmented_draws=2)
+        self.assertEqual(record_key(raw, plans, "3d_fullres_custom"), record_key(raw, plans, "3d_fullres_custom", {"GPU": {"A": {}}}))
+        with self.assertRaisesRegex(ValueError, "augmentation config"):
+            record_key(drawn, plans, "3d_fullres_custom")
+        first = record_key(drawn, plans, "3d_fullres_custom", {"GPU": {"A": {}}})
+        self.assertNotEqual(first, record_key(drawn, plans, "3d_fullres_custom", {"GPU": {"B": {}}}))
+        self.assertNotEqual(first, record_key(raw, plans, "3d_fullres_custom"))
 
     def test_the_path(self):
         path = record_path("/pre", _plans(), "3d_fullres_custom", _config())

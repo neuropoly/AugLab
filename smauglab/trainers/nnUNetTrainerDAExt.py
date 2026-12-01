@@ -171,6 +171,29 @@ def _has_gpu_augmentations(config) -> bool:
     return bool(config.names(Backend.GPU))
 
 
+def gpu_augmentation(config) -> AugmentationSequentialCustom | None:
+    """The GPU pipeline `train_step` applies, on the CPU; None if the config has no GPU section.
+
+    Called as ``data, target = pipeline(data, target)`` on a (B, C, *patch) image and a
+    (B, 1, *patch) label map.
+    """
+    if not _has_gpu_augmentations(config):
+        return None
+    return AugmentationSequentialCustom(
+        *build_gpu_pipeline(
+            config.section(Backend.GPU),
+            mode=config.pipeline_mode(),
+            options=config.pipeline_options("random_choose"),
+            source=config.source,
+            order_source=config.order_source(),
+        ),
+        data_keys=["input", "mask"],
+        # See AugTransformsGPU: True forces the flag onto every child and
+        # spends each transform's `p` once for the whole batch.
+        same_on_batch=True if config.same_on_batch() else None,
+    )
+
+
 class nnUNetTrainerDAExtGPU(nnUNetTrainer):
     """nnU-Net trainer driven entirely by a SmaugLab config.
 
@@ -182,34 +205,23 @@ class nnUNetTrainerDAExtGPU(nnUNetTrainer):
         # XTinyU-Net narrows the configuration before nnU-Net reads the plans, so the network it
         # builds and the plans.json it saves into the run folder, which inference rebuilds the
         # network from, both carry the narrowed widths.
+        # An XTinyU-Net config that scores augmented inputs draws them from this training's config.
+        json_path = resolve_config_path()
         xtiny_record = None
         xtiny_path = os.environ.get(XTINY_ENV)
         if xtiny_path:
             from smauglab.xtiny.nnunet import plans_for_training
 
-            plans, xtiny_record = plans_for_training(xtiny_path, plans, configuration, dataset_json, device)
+            plans, xtiny_record = plans_for_training(xtiny_path, plans, configuration, dataset_json, device, json_path)
         super().__init__(plans, configuration, fold, dataset_json, device)
 
-        json_path = resolve_config_path()
         config = load_config(json_path)
 
         # Built only when the config actually asks for GPU augmentations, so a
         # CPU-only config costs nothing per step and train_step stays a no-op.
-        self.transforms: AugmentationSequentialCustom | None = None
-        if _has_gpu_augmentations(config):
-            self.transforms = AugmentationSequentialCustom(
-                *build_gpu_pipeline(
-                    config.section(Backend.GPU),
-                    mode=config.pipeline_mode(),
-                    options=config.pipeline_options("random_choose"),
-                    source=config.source,
-                    order_source=config.order_source(),
-                ),
-                data_keys=["input", "mask"],
-                # See AugTransformsGPU: True forces the flag onto every child and
-                # spends each transform's `p` once for the whole batch.
-                same_on_batch=True if config.same_on_batch() else None,
-            ).to(self.device)
+        self.transforms = gpu_augmentation(config)
+        if self.transforms is not None:
+            self.transforms = self.transforms.to(self.device)
 
         print(f"Using SmaugLab transforms from: {json_path}")
         print(
