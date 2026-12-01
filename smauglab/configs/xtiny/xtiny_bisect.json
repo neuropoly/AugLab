@@ -1,0 +1,12 @@
+{
+    "_comment": "XTinyU-Net by bisection: the paper's candidates, proxy and seed, but the collapse is located by at most 5 midpoint probes over caps 1 to twice the base width, keeping the half with the larger change in log score. The answer is one rung (twice the cap) above the narrowest probe on the stable side, the margin the paper's rule carries.",
+    "XTINY": {
+        "trainer": "nnUNetTrainer",
+        "num_samples": "all",
+        "seed": 369,
+        "caps": {"min": 1, "max_factor": 2},
+        "search": {"kind": "bisect", "max_iterations": 5},
+        "safety_offset": 1,
+        "augmented_draws": 0
+    }
+}

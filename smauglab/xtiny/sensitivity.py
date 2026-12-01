@@ -13,6 +13,9 @@ to the network's patch size around its centre:
   crop or pad, with a depth axis.
 
 Axes shorter than the patch are zero-padded, any odd remainder on the far side.
+
+`proxy_window` names the part of a case the input is cut from, so a caller can read only that
+part of a memory-mapped or chunked array; `proxy_input` is `fit_window` of that part.
 """
 
 from __future__ import annotations
@@ -52,8 +55,27 @@ def center_fit(x: torch.Tensor, size: Sequence[int]) -> torch.Tensor:
     return x
 
 
+def proxy_window(shape: Sequence[int], patch_size: Sequence[int]) -> tuple[slice | int, ...]:
+    """The index of everything `proxy_input` keeps of a case of shape (C, X, Y, Z).
+
+    The middle slice along X for a 2D patch, and on every spatial axis longer than the patch
+    the centred stretch `center_fit` would crop to.
+    """
+    spatial = list(shape[1:])
+    index: list[slice | int] = [slice(None)]
+    if len(patch_size) == 2:
+        index.append(spatial.pop(0) // 2)
+    for have, want in zip(spatial, patch_size):
+        start = (have - want) // 2
+        index.append(slice(start, start + want) if have > want else slice(None))
+    return tuple(index)
+
+
+def fit_window(window: torch.Tensor, patch_size: Sequence[int]) -> torch.Tensor:
+    """The network input, (1, C, *patch_size), from a case already cut with `proxy_window`."""
+    return center_fit(window.unsqueeze(0), patch_size)
+
+
 def proxy_input(case: torch.Tensor, patch_size: Sequence[int]) -> torch.Tensor:
     """The network input scored for one preprocessed case of shape (C, X, Y, Z): (1, C, *patch_size)."""
-    if len(patch_size) == 2:
-        case = case[:, case.shape[1] // 2]
-    return center_fit(case.unsqueeze(0), patch_size)
+    return fit_window(case[proxy_window(case.shape, patch_size)], patch_size)

@@ -50,8 +50,9 @@ MANIFEST
 # configs beside it are tracked only because they predate the blanket rule above;
 # a new one has to say so.
 !smauglab/configs/transform_params_paper-synthseg.json
-# The XTinyU-Net paper setup (see "Narrow the network first" in README.md).
+# The XTinyU-Net paper setup and the bisection (see "Narrow the network first" in README.md).
 !smauglab/configs/xtiny/xtiny_paper.json
+!smauglab/configs/xtiny/xtiny_bisect.json
 *.yaml
 *.nii
 *.nii.gz

@@ -16,6 +16,19 @@ The method, as the paper states it and as the authors' release
 3. **Collapse boundary** (`selection`). Min-max normalize the scores across the
    candidates, take the absolute steps between neighbours (widest first), and pick
    the split that maximizes the mean step after it minus the mean step up to it.
+   The answer is the candidate one rung above the split's boundary.
+
+The shipped ``configs/xtiny/xtiny_paper.json`` reproduces exactly that. An XTinyU-Net config
+(`config`) can also:
+
+* search caps above the base width (`family`), and in a range of its choosing;
+* loosen the split's windows, which as published never return the base network or the
+  three narrowest candidates;
+* locate the collapse by bisection over every integer cap instead of the halving ladder,
+  in at most a given number of probes (`search`);
+* set the safety offset, the number of rungs between the boundary and the answer;
+* score augmented copies of every case, drawn from the training's augmentation config,
+  next to the raw ones.
 
 This package is an independent implementation, not a copy of the release. Where the
 arXiv text (v2) and the release disagree, it follows the release, which is what

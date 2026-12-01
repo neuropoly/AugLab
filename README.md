@@ -126,7 +126,15 @@ Its settings live in an XTinyU-Net config, which you pass to the trainer next to
 [smauglab/configs/xtiny/xtiny_paper.json](smauglab/configs/xtiny/xtiny_paper.json) is the paper's setup:
 
 ```json
-{ "XTINY": { "trainer": "nnUNetTrainer", "num_samples": "all", "seed": 369 } }
+{
+  "XTINY": {
+    "trainer": "nnUNetTrainer", "num_samples": "all", "seed": 369,
+    "caps": {"min": 1, "max_factor": 1},
+    "search": {"kind": "sweep", "split_window": 2},
+    "safety_offset": 1,
+    "augmented_draws": 0
+  }
+}
 ```
 
 ```bash
@@ -136,13 +144,13 @@ SMAUGLAB_XTINY_JSON=/abs/path/xtiny_paper.json SMAUGLAB_PARAMS_JSON=/abs/path/pa
 
 The trainer narrows `3d_fullres` before nnU-Net builds anything, so the run keeps the configuration's name.
 The plans nnU-Net saves into the run folder carry the narrowed widths, so `nnUNetv2_predict` needs no extra
-setting. The first training of a setup derives the narrowing, which takes minutes, and writes a record to
-`$nnUNet_preprocessed/<dataset>/xtiny/<plans>__<configuration>__<key>.json`. Here `key` hashes the XTinyU-Net
-config together with the base configuration as the plans resolve it. Every later fold, resume and validation
-reads that record instead of scoring again, so all of them train the same network. Each run folder gets a copy
-as `xtiny_used_for_training.json`, next to `transform_params_used_for_training.json`. Keep
-`SMAUGLAB_XTINY_JSON` set when you continue a training or run `--val`. Without it, the trainer builds the full
-network and the checkpoint will not load.
+setting. The first training of a setup derives the narrowing, which takes under a minute for K=20 in 3D, and
+writes a record to `$nnUNet_preprocessed/<dataset>/xtiny/<plans>__<configuration>__<key>.json`. Here `key`
+hashes the XTinyU-Net config together with the base configuration as the plans resolve it, and the
+augmentation config when augmented inputs are scored. Every later fold, resume and validation reads that record instead of scoring
+again, so all of them train the same network. Each run folder gets a copy as `xtiny_used_for_training.json`,
+next to `transform_params_used_for_training.json`. Keep `SMAUGLAB_XTINY_JSON` set when you continue a training
+or run `--val`. Without it, the trainer builds the full network and the checkpoint will not load.
 
 To derive ahead of training, and to see the scores:
 
@@ -150,25 +158,22 @@ To derive ahead of training, and to see the scores:
 smauglab_xtiny derive -d 804 -c 3d_fullres -p nnUNetPlans --config /abs/path/xtiny_paper.json
 ```
 
-This writes the same record, or reports the existing one. It also writes the candidates into the plans
+This writes the same record, or reports the existing one. It also writes the scored candidates into the plans
 file as `<configuration>_xtiny<c>`, so you can also train the chosen one by name:
 `nnUNetv2_train 804 3d_fullres_xtiny10 0 ...`.
 
-The derivation runs three steps:
+The paper's derivation runs three steps:
 
-1. **Candidates.** It writes `<configuration>_xtiny<c>` into the plans file. Every stage is capped at `c`
-   channels, with `c` running from the width of the last stage, halved, down to 1. A 2D plan at 512 gives the
-   paper's 10 candidates, and a 3D plan at 320 gives 9. Nothing else changes.
+1. **Candidates.** Every stage is capped at `c` channels, with `c` running from the width of the widest
+   stage, halved, down to 1. A 2D plan at 512 gives the paper's 10 candidates, and a 3D plan at 320 gives 9.
+   Nothing else changes.
 2. **Sensitivity.** It builds each candidate through the config's `trainer`, always from the config's `seed`.
    It then takes `||grad_x sum M(x)||_2` on each of the K training cases (`num_samples`, or every case for
-   `"all"`) and averages it over the cases. A 2D configuration sees the middle
-   slice of each case, and a 3D one sees the centre patch.
+   `"all"`) and averages it over the cases. A 2D configuration sees the middle slice of each case, and a 3D
+   one sees the centre patch.
 3. **Collapse split.** It min-max normalizes the scores. With the candidates ordered widest first, it picks
    the split `k` that maximizes the mean absolute step after it minus the mean absolute step up to it. The
-   answer is candidate `k`.
-
-`derive` also writes the scores to `<out_dir>/<dataset>_<configuration>_xtiny_K<n>_seed<seed>.csv`.
-`smauglab_xtiny select <csv> -c <configuration>` re-runs step 3 on that file.
+   answer is candidate `k`, one rung above the boundary candidate `k + 1` that closes the stable side.
 
 Where the arXiv text (v2) and the authors' code disagree, this follows the code, since the code produced the
 published numbers. The score is the mean of the per-case norms, not their RMS. The split windows are means
@@ -176,12 +181,33 @@ over `k = 1 .. N-4`, not sums over `k = 2 .. N-1`. The paper and its code are 2D
 3D configurations is the one extension. The paper itself derived and trained 2D configurations with nnU-Net's
 default trainer and augmentation.
 
+The other keys of the config change the search:
+
+| key | paper | what it does |
+| --- | --- | --- |
+| `caps.min`, `caps.max_factor` | `1`, `1` | the caps searched, from `min` to `max_factor` times the widest stage. Above 1, the stages nnU-Net held at its maximum width keep doubling up to the cap: a 3D plan `[32, 64, 128, 256, 320, 320]` at cap 640 becomes `[32, 64, 128, 256, 512, 640]`. The sweep's ladder then starts at the largest doubling of the base width that fits. |
+| `search` | `{"kind": "sweep", "split_window": 2}` | the sweep scores the whole ladder. `split_window` is the fewest steps on each side of the split: 2 as published, which can never return the base network or the three narrowest candidates; 1 reaches `k = 0 .. N-3`. `{"kind": "bisect", "max_iterations": 5}` instead finds the collapse by bisection, below. |
+| `safety_offset` | `1` | the answer is this many halving rungs (doublings of the cap) above the boundary. 0 returns the boundary itself. |
+| `augmented_draws` | `0` | N > 0 scores N augmented copies of every case next to the raw one, drawn from the training's augmentation config (`SMAUGLAB_PARAMS_JSON`, or `--params` for `derive`) as `train_step` applies it, and averages over raw and augmented inputs together. 3D configurations only. The record also keeps the raw-only and augmented-only scores, and says where they alone would have decided differently. |
+
+**Bisection.** [smauglab/configs/xtiny/xtiny_bisect.json](smauglab/configs/xtiny/xtiny_bisect.json) searches
+every integer cap from 1 to twice the base width instead of the halving ladder. It scores both ends, then
+probes the geometric midpoint of the bracket at most `max_iterations` times, keeping the half whose ends differ
+more in log score. A score that is not finite or not positive counts as collapsed. The boundary is the
+narrowest probe on the stable side, and the answer is `safety_offset` rungs above it. With 5 iterations it
+scores at most 7 candidates and pins the boundary to about a third of an octave over caps 1 to 640, where the
+3D ladder scores 9 and resolves one octave.
+
 Worth knowing before you use it:
 
-- It never returns the base network or the three narrowest candidates. For a 3D plan at 320, the possible
-  answers are `xtiny160` to `xtiny10`.
-- Each candidate is compiled, as in training, unless you set `nnUNet_compile=f`. On a 3D plan that is about
-  a minute per candidate on an A40, and it moves the score by about 1e-5 relative.
+- Scoring is fast. The inputs are read from the preprocessed dataset, only the patch each needs, instead of
+  preprocessing every case again. The candidates are neither compiled nor cuDNN-autotuned, since each network
+  sees only K inputs. On Dataset804 (3D, K=20, one A40), the paper's 9 candidates score in 26 s against 121 s
+  before, and a 5-iteration bisection in 15 s, or 35 s with 2 augmented draws per case. Eager scores match
+  compiled ones within 5e-4 relative, less than two compiled runs differ from each other (1.4e-3).
+- On the 3D datasets we measured, the score stays within about 4x from cap 320 down to cap 2-4 and collapses
+  only at cap 1. Any rule that follows the collapse then lands far narrower than the trained accuracy would
+  suggest, and the paper's own split lands at `xtiny10` only because its window cannot go further.
 
 ## Run Monai training with SmaugLab augmentations
 
